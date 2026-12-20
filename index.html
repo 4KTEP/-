@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Три в ряд — графика</title>
+<title>Три в ряд — сохранение</title>
 <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -35,7 +35,7 @@ window.addEventListener('error', (e) => {
   el.textContent = 'Ошибка: ' + e.message;
 });
 
-const GAME_VERSION = '1.1.0';
+const GAME_VERSION = '1.4.0';
 
 const W = 360, H = 720;
 const GRID_SIZE = 8;
@@ -44,13 +44,12 @@ const BOARD_X = (W - GRID_SIZE * CELL) / 2;
 const BOARD_Y = 130;
 const TYPES = 5;
 
-// Фишки — цвета и формы
 const CHIPS = [
-  { id: 0, color: 0xff4d4d, light: 0xff9a9a, dark: 0xb02a2a, shape: 'circle', emoji: '🍎' },
-  { id: 1, color: 0x4dff4d, light: 0x9aff9a, dark: 0x2ab02a, shape: 'diamond', emoji: '🍏' },
-  { id: 2, color: 0x4d4dff, light: 0x9a9aff, dark: 0x2a2ab0, shape: 'square', emoji: '🫐' },
-  { id: 3, color: 0xffd54f, light: 0xfff09a, dark: 0xb09a2a, shape: 'hexagon', emoji: '🍋' },
-  { id: 4, color: 0xff4dff, light: 0xff9aff, dark: 0xb02ab0, shape: 'triangle', emoji: '🍇' },
+  { id: 0, color: 0xff4d4d, light: 0xffb0b0, dark: 0x8a1a1a, shape: 'circle',   icon: 'star' },
+  { id: 1, color: 0x4dff4d, light: 0xb0ffb0, dark: 0x1a8a1a, shape: 'diamond',  icon: 'heart' },
+  { id: 2, color: 0x4d4dff, light: 0xb0b0ff, dark: 0x1a1a8a, shape: 'square',   icon: 'bolt' },
+  { id: 3, color: 0xffd54f, light: 0xfff0b0, dark: 0x8a7a1a, shape: 'hexagon',  icon: 'drop' },
+  { id: 4, color: 0xff4dff, light: 0xffb0ff, dark: 0x8a1a8a, shape: 'triangle', icon: 'diamond' },
 ];
 
 const state = {
@@ -64,6 +63,7 @@ const state = {
   gameOver: false,
   starsByLevel: {},
   starsEarned: 0,
+  bestScore: 0,
 };
 
 const config = {
@@ -83,21 +83,64 @@ let particles;
 let toastText = null;
 let winOverlay = null;
 
+// ============ СОХРАНЕНИЕ ============
+const SAVE_KEY = 'match3_save_v1';
+
+function saveProgress() {
+  const data = {
+    level: state.level,
+    starsByLevel: state.starsByLevel,
+    starsEarned: state.starsEarned,
+    bestScore: state.bestScore,
+    version: GAME_VERSION,
+  };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch (e) {}
+}
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (data.level) state.level = data.level;
+    if (data.starsByLevel) state.starsByLevel = data.starsByLevel;
+    if (data.starsEarned) state.starsEarned = data.starsEarned;
+    if (data.bestScore) state.bestScore = data.bestScore;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function resetProgress() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+  state.level = 1;
+  state.starsByLevel = {};
+  state.starsEarned = 0;
+  state.bestScore = 0;
+}
+
 function preload() {}
 
 function create() {
   sceneRef = this;
 
+  // Загружаем прогресс
+  const loaded = loadProgress();
+  if (loaded) {
+    // Можно показать тост
+  }
+
   // ===== ФОН =====
   const bg = this.add.graphics();
   bg.fillGradientStyle(0x2a1a4a, 0x2a1a4a, 0x0a0612, 0x0a0612, 1);
   bg.fillRect(0, 0, W, H);
-  // текстура — крапинки
   for (let i = 0; i < 120; i++) {
     bg.fillStyle(0xffffff, 0.02 + Math.random() * 0.06);
     bg.fillCircle(Math.random() * W, Math.random() * H, 0.5 + Math.random() * 2);
   }
-  // виньетка
   const vignette = this.add.graphics();
   vignette.fillStyle(0x000000, 0.35);
   vignette.fillRect(0, 0, W, 40);
@@ -120,16 +163,13 @@ function create() {
 
   // ===== ПОЛЕ =====
   const boardBg = this.add.graphics();
-  // тень
   boardBg.fillStyle(0x000000, 0.4);
   boardBg.fillRoundedRect(BOARD_X - 6, BOARD_Y - 4, GRID_SIZE * CELL + 12, GRID_SIZE * CELL + 12, 12);
-  // основа
   boardBg.fillStyle(0x0a0610, 0.85);
   boardBg.fillRoundedRect(BOARD_X - 4, BOARD_Y - 6, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8, 10);
   boardBg.lineStyle(2, 0x3a2a6a, 1);
   boardBg.strokeRoundedRect(BOARD_X - 4, BOARD_Y - 6, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8, 10);
 
-  // клетки — утопленные
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
       const x = BOARD_X + c * CELL + CELL / 2;
@@ -145,7 +185,6 @@ function create() {
   boardGroup = this.add.group();
   selectionGfx = this.add.graphics().setDepth(100);
 
-  // ===== ЧАСТИЦЫ =====
   const sparkG = this.make.graphics({ x: 0, y: 0, add: false });
   sparkG.fillStyle(0xffffff, 1);
   sparkG.fillCircle(4, 4, 4);
@@ -155,7 +194,17 @@ function create() {
     alpha: { start: 1, end: 0 }, quantity: 0, blendMode: 'ADD',
   });
 
-  // Версия
+  // Кнопка сброса прогресса (маленькая, в углу)
+  const resetBtn = this.add.text(8, H - 8, 'Сброс', {
+    fontSize: '10px', color: '#5a4a6a'
+  }).setOrigin(0, 1).setDepth(5000);
+  resetBtn.setInteractive({ useHandCursor: true });
+  resetBtn.on('pointerdown', () => {
+    resetProgress();
+    startLevel();
+    showToast('Прогресс сброшен');
+  });
+
   this.add.text(W - 8, H - 8, `v${GAME_VERSION}`, {
     fontSize: '10px', color: '#5a4a6a'
   }).setOrigin(1, 1).setDepth(5000);
@@ -169,6 +218,104 @@ function create() {
   });
 
   startLevel();
+  updateHUD();
+}
+
+function drawIcon(g, icon, size, color) {
+  g.fillStyle(color, 1);
+  g.lineStyle(2, color, 1);
+  const R = size;
+  if (icon === 'star') {
+    const points = 5;
+    const outer = R, inner = R * 0.45;
+    g.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const ang = Math.PI / points * i - Math.PI / 2;
+      const rad = i % 2 === 0 ? outer : inner;
+      const x = Math.cos(ang) * rad;
+      const y = Math.sin(ang) * rad;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.closePath();
+    g.fillPath();
+  } else if (icon === 'heart') {
+    g.fillCircle(-R * 0.35, -R * 0.15, R * 0.45);
+    g.fillCircle(R * 0.35, -R * 0.15, R * 0.45);
+    g.beginPath();
+    g.moveTo(-R * 0.75, R * 0.1);
+    g.lineTo(0, R * 0.85);
+    g.lineTo(R * 0.75, R * 0.1);
+    g.closePath();
+    g.fillPath();
+  } else if (icon === 'bolt') {
+    g.beginPath();
+    g.moveTo(R * 0.2, -R);
+    g.lineTo(-R * 0.6, R * 0.1);
+    g.lineTo(-R * 0.1, R * 0.1);
+    g.lineTo(-R * 0.3, R);
+    g.lineTo(R * 0.6, -R * 0.1);
+    g.lineTo(R * 0.1, -R * 0.1);
+    g.closePath();
+    g.fillPath();
+  } else if (icon === 'drop') {
+    g.beginPath();
+    g.moveTo(0, -R);
+    g.lineTo(R * 0.7, R * 0.2);
+    g.lineTo(R * 0.35, R * 0.8);
+    g.lineTo(-R * 0.35, R * 0.8);
+    g.lineTo(-R * 0.7, R * 0.2);
+    g.closePath();
+    g.fillPath();
+  } else if (icon === 'diamond') {
+    g.beginPath();
+    g.moveTo(0, -R);
+    g.lineTo(R, 0);
+    g.lineTo(0, R);
+    g.lineTo(-R, 0);
+    g.closePath();
+    g.fillPath();
+  }
+}
+
+function createChip(r, c, type) {
+  const chip = CHIPS[type];
+  const x = BOARD_X + c * CELL + CELL / 2;
+  const y = BOARD_Y + r * CELL + CELL / 2;
+
+  const container = sceneRef.add.container(x, y);
+
+  const shadow = sceneRef.add.graphics();
+  shadow.fillStyle(0x000000, 0.45);
+  shadow.fillRoundedRect(-CELL / 2 + 4, -CELL / 2 + 6, CELL - 4, CELL - 4, 12);
+  container.add(shadow);
+
+  const base = sceneRef.add.graphics();
+  const R = CELL / 2 - 2;
+  base.fillStyle(chip.dark, 1);
+  base.fillCircle(0, 0, R);
+  base.fillStyle(chip.color, 1);
+  base.fillCircle(0, -1, R - 1.5);
+  base.fillStyle(chip.light, 0.5);
+  base.fillCircle(-R * 0.25, -R * 0.25, R * 0.55);
+  container.add(base);
+
+  const highlight = sceneRef.add.graphics();
+  highlight.fillStyle(0xffffff, 0.75);
+  highlight.fillCircle(-R * 0.35, -R * 0.35, R * 0.2);
+  highlight.fillStyle(0xffffff, 0.4);
+  highlight.fillCircle(-R * 0.15, -R * 0.5, R * 0.1);
+  container.add(highlight);
+
+  const icon = sceneRef.add.graphics();
+  drawIcon(icon, chip.icon, 10, 0xffffff);
+  container.add(icon);
+
+  container.setSize(CELL, CELL);
+  container.setInteractive({ useHandCursor: true });
+
+  boardGroup.add(container);
+  state.grid[r][c] = { type, sprite: container };
+  return container;
 }
 
 function startLevel() {
@@ -227,99 +374,34 @@ function drawGoals() {
   state.goals.forEach((g) => {
     const chip = CHIPS[g.type];
     const bg = sceneRef.add.graphics();
-    // тень
     bg.fillStyle(0x000000, 0.4);
     bg.fillRoundedRect(x + 2, 2, 100, 46, 8);
-    // основа
     bg.fillStyle(0x1a123a, 0.95);
     bg.fillRoundedRect(x, 0, 100, 46, 8);
     bg.lineStyle(1, 0x3a2a6a, 1);
     bg.strokeRoundedRect(x, 0, 100, 46, 8);
 
-    const emoji = sceneRef.add.text(x + 14, 23, chip.emoji, { fontSize: '22px' }).setOrigin(0.5);
-    const text = sceneRef.add.text(x + 34, 14, `${g.got}/${g.need}`, { fontSize: '13px', color: '#ffd54f', fontStyle: 'bold' });
+    const iconBg = sceneRef.add.graphics();
+    iconBg.fillStyle(chip.dark, 1);
+    iconBg.fillCircle(x + 16, 23, 13);
+    iconBg.fillStyle(chip.color, 1);
+    iconBg.fillCircle(x + 16, 22, 12);
+    iconBg.fillStyle(chip.light, 0.5);
+    iconBg.fillCircle(x + 13, 19, 6);
+
+    const icon = sceneRef.add.graphics();
+    drawIcon(icon, chip.icon, 6, 0xffffff);
+    icon.setPosition(x + 16, 22);
+
+    const text = sceneRef.add.text(x + 36, 14, `${g.got}/${g.need}`, { fontSize: '13px', color: '#ffd54f', fontStyle: 'bold' });
     const bar = sceneRef.add.graphics();
-    bar.fillStyle(0x0a0610, 1); bar.fillRoundedRect(x + 34, 32, 58, 6, 3);
+    bar.fillStyle(0x0a0610, 1); bar.fillRoundedRect(x + 36, 32, 56, 6, 3);
     const pct = Math.min(1, g.got / g.need);
     bar.fillStyle(pct >= 1 ? 0x8bc34a : 0xffd54f, 1);
-    bar.fillRoundedRect(x + 34, 32, 58 * pct, 6, 3);
-    goalsContainer.add([bg, emoji, text, bar]);
+    bar.fillRoundedRect(x + 36, 32, 56 * pct, 6, 3);
+    goalsContainer.add([bg, iconBg, icon, text, bar]);
     x += 108;
   });
-}
-
-function createChip(r, c, type) {
-  const chip = CHIPS[type];
-  const x = BOARD_X + c * CELL + CELL / 2;
-  const y = BOARD_Y + r * CELL + CELL / 2;
-
-  const container = sceneRef.add.container(x, y);
-
-  // Тень
-  const shadow = sceneRef.add.graphics();
-  shadow.fillStyle(0x000000, 0.35);
-  shadow.fillRoundedRect(-CELL / 2 + 5, -CELL / 2 + 5, CELL - 6, CELL - 6, 8);
-  container.add(shadow);
-
-  // Основа — форма
-  const base = sceneRef.add.graphics();
-  const R = CELL / 2 - 5;
-  base.fillStyle(chip.color, 1);
-  if (chip.shape === 'circle') {
-    base.fillCircle(0, 0, R);
-  } else if (chip.shape === 'square') {
-    base.fillRoundedRect(-R, -R, R * 2, R * 2, 6);
-  } else if (chip.shape === 'diamond') {
-    base.beginPath();
-    base.moveTo(0, -R);
-    base.lineTo(R, 0);
-    base.lineTo(0, R);
-    base.lineTo(-R, 0);
-    base.closePath();
-    base.fillPath();
-  } else if (chip.shape === 'hexagon') {
-    base.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const ang = Math.PI / 3 * i - Math.PI / 2;
-      const px = Math.cos(ang) * R;
-      const py = Math.sin(ang) * R;
-      if (i === 0) base.moveTo(px, py);
-      else base.lineTo(px, py);
-    }
-    base.closePath();
-    base.fillPath();
-  } else if (chip.shape === 'triangle') {
-    base.beginPath();
-    base.moveTo(0, -R);
-    base.lineTo(R, R * 0.7);
-    base.lineTo(-R, R * 0.7);
-    base.closePath();
-    base.fillPath();
-  }
-  container.add(base);
-
-  // Блик
-  const light = sceneRef.add.graphics();
-  light.fillStyle(chip.light, 0.5);
-  light.fillCircle(-R * 0.3, -R * 0.3, R * 0.4);
-  container.add(light);
-
-  // Верхний блик
-  const highlight = sceneRef.add.graphics();
-  highlight.fillStyle(0xffffff, 0.7);
-  highlight.fillCircle(-R * 0.35, -R * 0.35, R * 0.18);
-  container.add(highlight);
-
-  // Эмодзи
-  const emoji = sceneRef.add.text(0, 0, chip.emoji, { fontSize: '18px' }).setOrigin(0.5);
-  container.add(emoji);
-
-  container.setSize(CELL, CELL);
-  container.setInteractive({ useHandCursor: true });
-
-  boardGroup.add(container);
-  state.grid[r][c] = { type, sprite: container };
-  return container;
 }
 
 function handleClick(r, c) {
@@ -348,7 +430,7 @@ function drawSelection() {
   const x = BOARD_X + c * CELL;
   const y = BOARD_Y + r * CELL;
   selectionGfx.lineStyle(3, 0xffd54f, 1);
-  selectionGfx.strokeRoundedRect(x + 1, y + 1, CELL - 2, CELL - 2, 6);
+  selectionGfx.strokeRoundedRect(x + 1, y + 1, CELL - 2, CELL - 2, 8);
 }
 
 function trySwap(r1, c1, r2, c2) {
@@ -490,16 +572,20 @@ function checkGameState() {
   const allDone = state.goals.every(g => g.got >= g.need);
   if (allDone) {
     state.gameOver = true;
+    if (state.score > state.bestScore) state.bestScore = state.score;
     let stars = 1;
     if (state.moves >= 3) stars = 2;
     if (state.moves >= 6) stars = 3;
     state.starsByLevel[state.level] = Math.max(state.starsByLevel[state.level] || 0, stars);
     state.starsEarned = Object.values(state.starsByLevel).reduce((a, b) => a + b, 0);
+    saveProgress();
     showWinOverlay(stars);
     return;
   }
   if (state.moves <= 0) {
     state.gameOver = true;
+    if (state.score > state.bestScore) state.bestScore = state.score;
+    saveProgress();
     showLoseOverlay();
     return;
   }
@@ -551,7 +637,11 @@ function showWinOverlay(stars) {
 
   const nextBtn = sceneRef.add.rectangle(W/2, H/2 + 110, 180, 44, 0x2e7d32).setStrokeStyle(2, 0x1b5e20);
   nextBtn.setInteractive({ useHandCursor: true });
-  nextBtn.on('pointerdown', () => { state.level++; startLevel(); });
+  nextBtn.on('pointerdown', () => {
+    state.level++;
+    saveProgress();
+    startLevel();
+  });
   winOverlay.add(nextBtn);
   winOverlay.add(sceneRef.add.text(W/2, H/2 + 110, 'Следующий уровень →', { fontSize: '13px', color: '#fff' }).setOrigin(0.5));
 }
