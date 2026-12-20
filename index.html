@@ -3,20 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Три в ряд — звёзды</title>
+<title>Три в ряд — графика</title>
 <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
-    background: #0f0a1a;
+    background: #0a0612;
     display: flex; justify-content: center; align-items: center;
     min-height: 100vh; font-family: 'Segoe UI', system-ui, sans-serif;
     overflow: hidden;
-    background-image: radial-gradient(circle at 50% 0%, #2a1a4a 0%, #0f0a1a 70%);
+    background-image: radial-gradient(circle at 50% 0%, #2a1a4a 0%, #0a0612 70%);
   }
   #game {
     border-radius: 18px; overflow: hidden;
-    box-shadow: 0 0 80px rgba(0,0,0,0.95), 0 0 0 3px #3a2a5a, 0 0 0 6px #0f0a1a;
+    box-shadow: 0 0 80px rgba(0,0,0,0.95), 0 0 0 3px #3a2a5a, 0 0 0 6px #0a0612;
   }
   #error {
     position: fixed; bottom: 10px; left: 10px; right: 10px;
@@ -35,8 +35,7 @@ window.addEventListener('error', (e) => {
   el.textContent = 'Ошибка: ' + e.message;
 });
 
-// ============ ВЕРСИЯ ============
-const GAME_VERSION = '1.0.1';
+const GAME_VERSION = '1.1.0';
 
 const W = 360, H = 720;
 const GRID_SIZE = 8;
@@ -45,12 +44,13 @@ const BOARD_X = (W - GRID_SIZE * CELL) / 2;
 const BOARD_Y = 130;
 const TYPES = 5;
 
+// Фишки — цвета и формы
 const CHIPS = [
-  { id: 0, color: 0xff4d4d, light: 0xff9a9a, emoji: '🍎' },
-  { id: 1, color: 0x4dff4d, light: 0x9aff9a, emoji: '🍏' },
-  { id: 2, color: 0x4d4dff, light: 0x9a9aff, emoji: '🫐' },
-  { id: 3, color: 0xffd54f, light: 0xfff09a, emoji: '🍋' },
-  { id: 4, color: 0xff4dff, light: 0xff9aff, emoji: '🍇' },
+  { id: 0, color: 0xff4d4d, light: 0xff9a9a, dark: 0xb02a2a, shape: 'circle', emoji: '🍎' },
+  { id: 1, color: 0x4dff4d, light: 0x9aff9a, dark: 0x2ab02a, shape: 'diamond', emoji: '🍏' },
+  { id: 2, color: 0x4d4dff, light: 0x9a9aff, dark: 0x2a2ab0, shape: 'square', emoji: '🫐' },
+  { id: 3, color: 0xffd54f, light: 0xfff09a, dark: 0xb09a2a, shape: 'hexagon', emoji: '🍋' },
+  { id: 4, color: 0xff4dff, light: 0xff9aff, dark: 0xb02ab0, shape: 'triangle', emoji: '🍇' },
 ];
 
 const state = {
@@ -68,7 +68,7 @@ const state = {
 
 const config = {
   type: Phaser.AUTO, width: W, height: H, parent: 'game',
-  backgroundColor: '#0f0a1a',
+  backgroundColor: '#0a0612',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: { preload, create, update },
 };
@@ -79,6 +79,7 @@ let hudScore, hudMoves, hudLevel, hudStars;
 let goalsContainer;
 let boardGroup;
 let selectionGfx;
+let particles;
 let toastText = null;
 let winOverlay = null;
 
@@ -87,13 +88,28 @@ function preload() {}
 function create() {
   sceneRef = this;
 
+  // ===== ФОН =====
   const bg = this.add.graphics();
-  bg.fillGradientStyle(0x2a1a4a, 0x2a1a4a, 0x0f0a1a, 0x0f0a1a, 1);
+  bg.fillGradientStyle(0x2a1a4a, 0x2a1a4a, 0x0a0612, 0x0a0612, 1);
   bg.fillRect(0, 0, W, H);
+  // текстура — крапинки
+  for (let i = 0; i < 120; i++) {
+    bg.fillStyle(0xffffff, 0.02 + Math.random() * 0.06);
+    bg.fillCircle(Math.random() * W, Math.random() * H, 0.5 + Math.random() * 2);
+  }
+  // виньетка
+  const vignette = this.add.graphics();
+  vignette.fillStyle(0x000000, 0.35);
+  vignette.fillRect(0, 0, W, 40);
+  vignette.fillRect(0, H - 40, W, 40);
+  vignette.fillRect(0, 0, 30, H);
+  vignette.fillRect(W - 30, 0, 30, H);
 
+  // ===== HUD =====
   const topbar = this.add.graphics();
-  topbar.fillStyle(0x1a123a, 0.9); topbar.fillRect(0, 0, W, 120);
+  topbar.fillStyle(0x1a123a, 0.95); topbar.fillRect(0, 0, W, 120);
   topbar.lineStyle(2, 0x3a2a6a, 1); topbar.lineBetween(0, 120, W, 120);
+  topbar.lineStyle(1, 0x5a4a8a, 0.5); topbar.lineBetween(0, 122, W, 122);
 
   hudScore = this.add.text(14, 24, '⭐ 0', { fontSize: '18px', color: '#ffd54f', fontStyle: 'bold' }).setOrigin(0, 0.5);
   hudMoves = this.add.text(W - 14, 24, '🎯 20', { fontSize: '15px', color: '#d0e0f0' }).setOrigin(1, 0.5);
@@ -102,23 +118,44 @@ function create() {
 
   goalsContainer = this.add.container(0, 50);
 
+  // ===== ПОЛЕ =====
   const boardBg = this.add.graphics();
-  boardBg.fillStyle(0x0a0610, 0.6);
-  boardBg.fillRect(BOARD_X - 4, BOARD_Y - 4, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8);
+  // тень
+  boardBg.fillStyle(0x000000, 0.4);
+  boardBg.fillRoundedRect(BOARD_X - 6, BOARD_Y - 4, GRID_SIZE * CELL + 12, GRID_SIZE * CELL + 12, 12);
+  // основа
+  boardBg.fillStyle(0x0a0610, 0.85);
+  boardBg.fillRoundedRect(BOARD_X - 4, BOARD_Y - 6, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8, 10);
   boardBg.lineStyle(2, 0x3a2a6a, 1);
-  boardBg.strokeRect(BOARD_X - 4, BOARD_Y - 4, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8);
+  boardBg.strokeRoundedRect(BOARD_X - 4, BOARD_Y - 6, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8, 10);
 
+  // клетки — утопленные
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
       const x = BOARD_X + c * CELL + CELL / 2;
       const y = BOARD_Y + r * CELL + CELL / 2;
-      this.add.rectangle(x, y, CELL - 2, CELL - 2, 0x1a123a, 0.5).setStrokeStyle(1, 0x2a1a4a, 0.5);
+      const cellBg = this.add.graphics();
+      cellBg.fillStyle(0x1a123a, 0.7);
+      cellBg.fillRoundedRect(x - CELL / 2 + 2, y - CELL / 2 + 2, CELL - 4, CELL - 4, 6);
+      cellBg.lineStyle(1, 0x0a0610, 0.8);
+      cellBg.strokeRoundedRect(x - CELL / 2 + 2, y - CELL / 2 + 2, CELL - 4, CELL - 4, 6);
     }
   }
 
   boardGroup = this.add.group();
   selectionGfx = this.add.graphics().setDepth(100);
 
+  // ===== ЧАСТИЦЫ =====
+  const sparkG = this.make.graphics({ x: 0, y: 0, add: false });
+  sparkG.fillStyle(0xffffff, 1);
+  sparkG.fillCircle(4, 4, 4);
+  sparkG.generateTexture('spark', 8, 8);
+  particles = this.add.particles(0, 0, 'spark', {
+    speed: 120, lifespan: 450, scale: { start: 1.2, end: 0 },
+    alpha: { start: 1, end: 0 }, quantity: 0, blendMode: 'ADD',
+  });
+
+  // Версия
   this.add.text(W - 8, H - 8, `v${GAME_VERSION}`, {
     fontSize: '10px', color: '#5a4a6a'
   }).setOrigin(1, 1).setDepth(5000);
@@ -189,14 +226,23 @@ function drawGoals() {
   let x = 16;
   state.goals.forEach((g) => {
     const chip = CHIPS[g.type];
-    const bg = sceneRef.add.rectangle(x, 0, 100, 46, 0x1a123a, 0.8).setStrokeStyle(1, 0x3a2a6a).setOrigin(0, 0);
+    const bg = sceneRef.add.graphics();
+    // тень
+    bg.fillStyle(0x000000, 0.4);
+    bg.fillRoundedRect(x + 2, 2, 100, 46, 8);
+    // основа
+    bg.fillStyle(0x1a123a, 0.95);
+    bg.fillRoundedRect(x, 0, 100, 46, 8);
+    bg.lineStyle(1, 0x3a2a6a, 1);
+    bg.strokeRoundedRect(x, 0, 100, 46, 8);
+
     const emoji = sceneRef.add.text(x + 14, 23, chip.emoji, { fontSize: '22px' }).setOrigin(0.5);
     const text = sceneRef.add.text(x + 34, 14, `${g.got}/${g.need}`, { fontSize: '13px', color: '#ffd54f', fontStyle: 'bold' });
     const bar = sceneRef.add.graphics();
-    bar.fillStyle(0x0a0610, 1); bar.fillRect(x + 34, 32, 58, 6);
+    bar.fillStyle(0x0a0610, 1); bar.fillRoundedRect(x + 34, 32, 58, 6, 3);
     const pct = Math.min(1, g.got / g.need);
     bar.fillStyle(pct >= 1 ? 0x8bc34a : 0xffd54f, 1);
-    bar.fillRect(x + 34, 32, 58 * pct, 6);
+    bar.fillRoundedRect(x + 34, 32, 58 * pct, 6, 3);
     goalsContainer.add([bg, emoji, text, bar]);
     x += 108;
   });
@@ -208,10 +254,66 @@ function createChip(r, c, type) {
   const y = BOARD_Y + r * CELL + CELL / 2;
 
   const container = sceneRef.add.container(x, y);
-  const base = sceneRef.add.circle(0, 0, CELL / 2 - 4, chip.color);
-  const light = sceneRef.add.circle(-5, -5, CELL / 4, chip.light, 0.6);
-  const emoji = sceneRef.add.text(0, 0, chip.emoji, { fontSize: '20px' }).setOrigin(0.5);
-  container.add([base, light, emoji]);
+
+  // Тень
+  const shadow = sceneRef.add.graphics();
+  shadow.fillStyle(0x000000, 0.35);
+  shadow.fillRoundedRect(-CELL / 2 + 5, -CELL / 2 + 5, CELL - 6, CELL - 6, 8);
+  container.add(shadow);
+
+  // Основа — форма
+  const base = sceneRef.add.graphics();
+  const R = CELL / 2 - 5;
+  base.fillStyle(chip.color, 1);
+  if (chip.shape === 'circle') {
+    base.fillCircle(0, 0, R);
+  } else if (chip.shape === 'square') {
+    base.fillRoundedRect(-R, -R, R * 2, R * 2, 6);
+  } else if (chip.shape === 'diamond') {
+    base.beginPath();
+    base.moveTo(0, -R);
+    base.lineTo(R, 0);
+    base.lineTo(0, R);
+    base.lineTo(-R, 0);
+    base.closePath();
+    base.fillPath();
+  } else if (chip.shape === 'hexagon') {
+    base.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const ang = Math.PI / 3 * i - Math.PI / 2;
+      const px = Math.cos(ang) * R;
+      const py = Math.sin(ang) * R;
+      if (i === 0) base.moveTo(px, py);
+      else base.lineTo(px, py);
+    }
+    base.closePath();
+    base.fillPath();
+  } else if (chip.shape === 'triangle') {
+    base.beginPath();
+    base.moveTo(0, -R);
+    base.lineTo(R, R * 0.7);
+    base.lineTo(-R, R * 0.7);
+    base.closePath();
+    base.fillPath();
+  }
+  container.add(base);
+
+  // Блик
+  const light = sceneRef.add.graphics();
+  light.fillStyle(chip.light, 0.5);
+  light.fillCircle(-R * 0.3, -R * 0.3, R * 0.4);
+  container.add(light);
+
+  // Верхний блик
+  const highlight = sceneRef.add.graphics();
+  highlight.fillStyle(0xffffff, 0.7);
+  highlight.fillCircle(-R * 0.35, -R * 0.35, R * 0.18);
+  container.add(highlight);
+
+  // Эмодзи
+  const emoji = sceneRef.add.text(0, 0, chip.emoji, { fontSize: '18px' }).setOrigin(0.5);
+  container.add(emoji);
+
   container.setSize(CELL, CELL);
   container.setInteractive({ useHandCursor: true });
 
@@ -246,7 +348,7 @@ function drawSelection() {
   const x = BOARD_X + c * CELL;
   const y = BOARD_Y + r * CELL;
   selectionGfx.lineStyle(3, 0xffd54f, 1);
-  selectionGfx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+  selectionGfx.strokeRoundedRect(x + 1, y + 1, CELL - 2, CELL - 2, 6);
 }
 
 function trySwap(r1, c1, r2, c2) {
@@ -328,6 +430,9 @@ function processMatches(matches) {
     const goal = state.goals.find(g => g.type === cell.type);
     if (goal && goal.got < goal.need) goal.got++;
     state.score += 10;
+    const px = BOARD_X + c * CELL + CELL / 2;
+    const py = BOARD_Y + r * CELL + CELL / 2;
+    if (particles) particles.emitParticleAt(px, py, 6);
     cell.sprite.destroy();
     state.grid[r][c] = null;
   });
@@ -410,7 +515,13 @@ function showWinOverlay(stars) {
   const overlay = sceneRef.add.rectangle(0, 0, W, H, 0x000000, 0.7).setOrigin(0);
   winOverlay.add(overlay);
 
-  const panel = sceneRef.add.rectangle(W/2, H/2, W - 60, 260, 0x2a1a4a).setStrokeStyle(3, 0xffd54f);
+  const panel = sceneRef.add.graphics();
+  panel.fillStyle(0x000000, 0.5);
+  panel.fillRoundedRect(W/2 - (W - 60) / 2 + 4, H/2 - 130 + 4, W - 60, 260, 16);
+  panel.fillStyle(0x2a1a4a, 1);
+  panel.fillRoundedRect(W/2 - (W - 60) / 2, H/2 - 130, W - 60, 260, 16);
+  panel.lineStyle(3, 0xffd54f, 1);
+  panel.strokeRoundedRect(W/2 - (W - 60) / 2, H/2 - 130, W - 60, 260, 16);
   winOverlay.add(panel);
 
   winOverlay.add(sceneRef.add.text(W/2, H/2 - 90, `Уровень ${state.level} пройден!`, {
@@ -451,7 +562,13 @@ function showLoseOverlay() {
   const overlay = sceneRef.add.rectangle(0, 0, W, H, 0x000000, 0.7).setOrigin(0);
   winOverlay.add(overlay);
 
-  const panel = sceneRef.add.rectangle(W/2, H/2, W - 60, 220, 0x2a1a4a).setStrokeStyle(3, 0xe57373);
+  const panel = sceneRef.add.graphics();
+  panel.fillStyle(0x000000, 0.5);
+  panel.fillRoundedRect(W/2 - (W - 60) / 2 + 4, H/2 - 110 + 4, W - 60, 220, 16);
+  panel.fillStyle(0x2a1a4a, 1);
+  panel.fillRoundedRect(W/2 - (W - 60) / 2, H/2 - 110, W - 60, 220, 16);
+  panel.lineStyle(3, 0xe57373, 1);
+  panel.strokeRoundedRect(W/2 - (W - 60) / 2, H/2 - 110, W - 60, 220, 16);
   winOverlay.add(panel);
 
   winOverlay.add(sceneRef.add.text(W/2, H/2 - 60, '💀 Ходы кончились!', {
