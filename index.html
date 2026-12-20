@@ -35,6 +35,9 @@ window.addEventListener('error', (e) => {
   el.textContent = 'Ошибка: ' + e.message;
 });
 
+// ============ ВЕРСИЯ ============
+const GAME_VERSION = '1.0.1';
+
 const W = 360, H = 720;
 const GRID_SIZE = 8;
 const CELL = 40;
@@ -115,6 +118,10 @@ function create() {
 
   boardGroup = this.add.group();
   selectionGfx = this.add.graphics().setDepth(100);
+
+  this.add.text(W - 8, H - 8, `v${GAME_VERSION}`, {
+    fontSize: '10px', color: '#5a4a6a'
+  }).setOrigin(1, 1).setDepth(5000);
 
   this.input.on('pointerdown', (pointer) => {
     if (state.busy || state.gameOver) return;
@@ -319,7 +326,7 @@ function processMatches(matches) {
     const cell = state.grid[r][c];
     if (!cell) return;
     const goal = state.goals.find(g => g.type === cell.type);
-    if (goal) goal.got++;
+    if (goal && goal.got < goal.need) goal.got++;
     state.score += 10;
     cell.sprite.destroy();
     state.grid[r][c] = null;
@@ -459,7 +466,7 @@ function showLoseOverlay() {
   retryBtn.setInteractive({ useHandCursor: true });
   retryBtn.on('pointerdown', () => {
     if (winOverlay) { winOverlay.destroy(); winOverlay = null; }
-    startLevel(); // тот же уровень
+    startLevel();
   });
   winOverlay.add(retryBtn);
   winOverlay.add(sceneRef.add.text(W/2, H/2 + 40, 'Повторить уровень', { fontSize: '14px', color: '#fff' }).setOrigin(0.5));
