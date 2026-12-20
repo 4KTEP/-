@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Три в ряд — звёзды</title>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0f0a1a;
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    background-image: radial-gradient(circle at 50% 0%, #2a1a4a 0%, #0f0a1a 70%);
+  }
+  #game {
+    border-radius: 18px; overflow: hidden;
+    box-shadow: 0 0 80px rgba(0,0,0,0.95), 0 0 0 3px #3a2a5a, 0 0 0 6px #0f0a1a;
+  }
+  #error {
+    position: fixed; bottom: 10px; left: 10px; right: 10px;
+    background: #b00020; color: #fff; padding: 10px; border-radius: 8px;
+    font-size: 12px; display: none; z-index: 9999;
+  }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="error"></div>
+<script>
+window.addEventListener('error', (e) => {
+  const el = document.getElementById('error');
+  el.style.display = 'block';
+  el.textContent = 'Ошибка: ' + e.message;
+});
+
+const W = 360, H = 720;
+const GRID_SIZE = 8;
+const CELL = 40;
+const BOARD_X = (W - GRID_SIZE * CELL) / 2;
+const BOARD_Y = 130;
+const TYPES = 5;
+
+const CHIPS = [
+  { id: 0, color: 0xff4d4d, light: 0xff9a9a, emoji: '🍎' },
+  { id: 1, color: 0x4dff4d, light: 0x9aff9a, emoji: '🍏' },
+  { id: 2, color: 0x4d4dff, light: 0x9a9aff, emoji: '🫐' },
+  { id: 3, color: 0xffd54f, light: 0xfff09a, emoji: '🍋' },
+  { id: 4, color: 0xff4dff, light: 0xff9aff, emoji: '🍇' },
+];
+
+const state = {
+  grid: [],
+  selected: null,
+  score: 0,
+  moves: 20,
+  level: 1,
+  goals: [],
+  busy: false,
+  gameOver: false,
+  starsByLevel: {},   // { level: stars }
+  starsEarned: 0,
+};
+
+const config = {
+  type: Phaser.AUTO, width: W, height: H, parent: 'game',
+  backgroundColor: '#0f0a1a',
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+  scene: { preload, create, update },
+};
+const game = new Phaser.Game(config);
+
+let sceneRef;
+let hudScore, hudMoves, hudLevel, hudStars;
+let goalsContainer;
+let boardGroup;
+let selectionGfx;
+let toastText = null;
+let winOverlay = null;
+
+function preload() {}
+
+function create() {
+  sceneRef = this;
+
+  const bg = this.add.graphics();
+  bg.fillGradientStyle(0x2a1a4a, 0x2a1a4a, 0x0f0a1a, 0x0f0a1a, 1);
+  bg.fillRect(0, 0, W, H);
+
+  const topbar = this.add.graphics();
+  topbar.fillStyle(0x1a123a, 0.9); topbar.fillRect(0, 0, W, 120);
+  topbar.lineStyle(2, 0x3a2a6a, 1); topbar.lineBetween(0, 120, W, 120);
+
+  hudScore = this.add.text(14, 24, '⭐ 0', { fontSize: '18px', color: '#ffd54f', fontStyle: 'bold' }).setOrigin(0, 0.5);
+  hudMoves = this.add.text(W - 14, 24, '🎯 20', { fontSize: '15px', color: '#d0e0f0' }).setOrigin(1, 0.5);
+  hudLevel = this.add.text(W/2, 24, 'Уровень 1', { fontSize: '13px', color: '#a89070' }).setOrigin(0.5);
+  hudStars = this.add.text(W/2, 110, '★ 0', { fontSize: '12px', color: '#ffd54f' }).setOrigin(0.5);
+
+  goalsContainer = this.add.container(0, 50);
+
+  const boardBg = this.add.graphics();
+  boardBg.fillStyle(0x0a0610, 0.6);
+  boardBg.fillRect(BOARD_X - 4, BOARD_Y - 4, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8);
+  boardBg.lineStyle(2, 0x3a2a6a, 1);
+  boardBg.strokeRect(BOARD_X - 4, BOARD_Y - 4, GRID_SIZE * CELL + 8, GRID_SIZE * CELL + 8);
+
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const x = BOARD_X + c * CELL + CELL / 2;
+      const y = BOARD_Y + r * CELL + CELL / 2;
+      this.add.rectangle(x, y, CELL - 2, CELL - 2, 0x1a123a, 0.5).setStrokeStyle(1, 0x2a1a4a, 0.5);
+    }
+  }
+
+  boardGroup = this.add.group();
+  selectionGfx = this.add.graphics().setDepth(100);
+
+  this.input.on('pointerdown', (pointer) => {
+    if (state.busy || state.gameOver) return;
+    const c = Math.floor((pointer.x - BOARD_X) / CELL);
+    const r = Math.floor((pointer.y - BOARD_Y) / CELL);
+    if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) return;
+    handleClick(r, c);
+  });
+
+  startLevel();
+}
+
+function startLevel() {
+  if (winOverlay) { winOverlay.destroy(); winOverlay = null; }
+  state.grid = [];
+  state.selected = null;
+  state.busy = true;
+  state.gameOver = false;
+  state.score = 0;
+  state.moves = 20 + (state.level - 1) * 2;
+  state.goals = generateGoals();
+
+  if (boardGroup) boardGroup.clear(true, true);
+
+  for (let r = 0; r < GRID_SIZE; r++) {
+    state.grid[r] = [];
+    for (let c = 0; c < GRID_SIZE; c++) state.grid[r][c] = null;
+  }
+
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      let type, tries = 0;
+      do {
+        type = Math.floor(Math.random() * TYPES);
+        tries++;
+      } while (tries < 20 && (
+        (c >= 2 && state.grid[r][c-1]?.type === type && state.grid[r][c-2]?.type === type) ||
+        (r >= 2 && state.grid[r-1]?.[c]?.type === type && state.grid[r-2]?.[c]?.type === type)
+      ));
+      createChip(r, c, type);
+    }
+  }
+
+  state.busy = false;
+  updateHUD();
+  drawGoals();
+}
+
+function generateGoals() {
+  const count = state.level <= 2 ? 1 : 2;
+  const goals = [];
+  const usedTypes = new Set();
+  while (goals.length < count) {
+    const type = Math.floor(Math.random() * TYPES);
+    if (usedTypes.has(type)) continue;
+    usedTypes.add(type);
+    const need = 12 + (state.level - 1) * 4 + Math.floor(Math.random() * 6);
+    goals.push({ type, need, got: 0 });
+  }
+  return goals;
+}
+
+function drawGoals() {
+  goalsContainer.removeAll(true);
+  let x = 16;
+  state.goals.forEach((g) => {
+    const chip = CHIPS[g.type];
+    const bg = sceneRef.add.rectangle(x, 0, 100, 46, 0x1a123a, 0.8).setStrokeStyle(1, 0x3a2a6a).setOrigin(0, 0);
+    const emoji = sceneRef.add.text(x + 14, 23, chip.emoji, { fontSize: '22px' }).setOrigin(0.5);
+    const text = sceneRef.add.text(x + 34, 14, `${g.got}/${g.need}`, { fontSize: '13px', color: '#ffd54f', fontStyle: 'bold' });
+    const bar = sceneRef.add.graphics();
+    bar.fillStyle(0x0a0610, 1); bar.fillRect(x + 34, 32, 58, 6);
+    const pct = Math.min(1, g.got / g.need);
+    bar.fillStyle(pct >= 1 ? 0x8bc34a : 0xffd54f, 1);
+    bar.fillRect(x + 34, 32, 58 * pct, 6);
+    goalsContainer.add([bg, emoji, text, bar]);
+    x += 108;
+  });
+}
+
+function createChip(r, c, type) {
+  const chip = CHIPS[type];
+  const x = BOARD_X + c * CELL + CELL / 2;
+  const y = BOARD_Y + r * CELL + CELL / 2;
+
+  const container = sceneRef.add.container(x, y);
+  const base = sceneRef.add.circle(0, 0, CELL / 2 - 4, chip.color);
+  const light = sceneRef.add.circle(-5, -5, CELL / 4, chip.light, 0.6);
+  const emoji = sceneRef.add.text(0, 0, chip.emoji, { fontSize: '20px' }).setOrigin(0.5);
+  container.add([base, light, emoji]);
+  container.setSize(CELL, CELL);
+  container.setInteractive({ useHandCursor: true });
+
+  boardGroup.add(container);
+  state.grid[r][c] = { type, sprite: container };
+  return container;
+}
+
+function handleClick(r, c) {
+  if (!state.grid[r][c]) return;
+  if (state.selected) {
+    const sr = state.selected.r, sc = state.selected.c;
+    if (sr === r && sc === c) { state.selected = null; selectionGfx.clear(); return; }
+    if (Math.abs(sr - r) + Math.abs(sc - c) === 1) {
+      trySwap(sr, sc, r, c);
+      state.selected = null;
+      selectionGfx.clear();
+    } else {
+      state.selected = { r, c };
+      drawSelection();
+    }
+  } else {
+    state.selected = { r, c };
+    drawSelection();
+  }
+}
+
+function drawSelection() {
+  selectionGfx.clear();
+  if (!state.selected) return;
+  const { r, c } = state.selected;
+  const x = BOARD_X + c * CELL;
+  const y = BOARD_Y + r * CELL;
+  selectionGfx.lineStyle(3, 0xffd54f, 1);
+  selectionGfx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+}
+
+function trySwap(r1, c1, r2, c2) {
+  state.busy = true;
+  const a = state.grid[r1][c1];
+  const b = state.grid[r2][c2];
+  state.grid[r1][c1] = b;
+  state.grid[r2][c2] = a;
+
+  const ax = BOARD_X + c1 * CELL + CELL / 2;
+  const ay = BOARD_Y + r1 * CELL + CELL / 2;
+  const bx = BOARD_X + c2 * CELL + CELL / 2;
+  const by = BOARD_Y + r2 * CELL + CELL / 2;
+
+  sceneRef.tweens.add({ targets: a.sprite, x: bx, y: by, duration: 150 });
+  sceneRef.tweens.add({
+    targets: b.sprite, x: ax, y: ay, duration: 150,
+    onComplete: () => {
+      const matches = findMatches();
+      if (matches.length === 0) {
+        state.grid[r1][c1] = a;
+        state.grid[r2][c2] = b;
+        sceneRef.tweens.add({ targets: a.sprite, x: ax, y: ay, duration: 150 });
+        sceneRef.tweens.add({
+          targets: b.sprite, x: bx, y: by, duration: 150,
+          onComplete: () => { state.busy = false; }
+        });
+      } else {
+        state.moves--;
+        updateHUD();
+        processMatches(matches);
+      }
+    }
+  });
+}
+
+function findMatches() {
+  const matches = new Set();
+  for (let r = 0; r < GRID_SIZE; r++) {
+    let run = 1;
+    for (let c = 1; c <= GRID_SIZE; c++) {
+      const prev = state.grid[r][c - 1];
+      const cur = c < GRID_SIZE ? state.grid[r][c] : null;
+      if (cur && prev && cur.type === prev.type) run++;
+      else {
+        if (run >= 3) for (let k = c - run; k < c; k++) matches.add(`${r},${k}`);
+        run = 1;
+      }
+    }
+  }
+  for (let c = 0; c < GRID_SIZE; c++) {
+    let run = 1;
+    for (let r = 1; r <= GRID_SIZE; r++) {
+      const prev = state.grid[r - 1]?.[c];
+      const cur = r < GRID_SIZE ? state.grid[r]?.[c] : null;
+      if (cur && prev && cur.type === prev.type) run++;
+      else {
+        if (run >= 3) for (let k = r - run; k < r; k++) matches.add(`${k},${c}`);
+        run = 1;
+      }
+    }
+  }
+  return Array.from(matches).map(s => {
+    const [r, c] = s.split(',').map(Number);
+    return { r, c };
+  });
+}
+
+function processMatches(matches) {
+  if (matches.length === 0) {
+    state.busy = false;
+    checkGameState();
+    return;
+  }
+
+  matches.forEach(({ r, c }) => {
+    const cell = state.grid[r][c];
+    if (!cell) return;
+    const goal = state.goals.find(g => g.type === cell.type);
+    if (goal) goal.got++;
+    state.score += 10;
+    cell.sprite.destroy();
+    state.grid[r][c] = null;
+  });
+  updateHUD();
+  drawGoals();
+
+  setTimeout(() => {
+    dropChips();
+    setTimeout(() => {
+      refillChips();
+      setTimeout(() => {
+        const newMatches = findMatches();
+        if (newMatches.length > 0) processMatches(newMatches);
+        else { state.busy = false; checkGameState(); }
+      }, 250);
+    }, 250);
+  }, 200);
+}
+
+function dropChips() {
+  for (let c = 0; c < GRID_SIZE; c++) {
+    let writeRow = GRID_SIZE - 1;
+    for (let r = GRID_SIZE - 1; r >= 0; r--) {
+      if (state.grid[r][c]) {
+        if (writeRow !== r) {
+          state.grid[writeRow][c] = state.grid[r][c];
+          state.grid[r][c] = null;
+          const cell = state.grid[writeRow][c];
+          const targetY = BOARD_Y + writeRow * CELL + CELL / 2;
+          sceneRef.tweens.add({ targets: cell.sprite, y: targetY, duration: 200, ease: 'Bounce.easeOut' });
+        }
+        writeRow--;
+      }
+    }
+  }
+}
+
+function refillChips() {
+  for (let c = 0; c < GRID_SIZE; c++) {
+    for (let r = 0; r < GRID_SIZE; r++) {
+      if (!state.grid[r][c]) {
+        const type = Math.floor(Math.random() * TYPES);
+        const x = BOARD_X + c * CELL + CELL / 2;
+        const y = BOARD_Y + r * CELL + CELL / 2;
+        const sprite = createChip(r, c, type);
+        sprite.y = y - 200;
+        sprite.setAlpha(0);
+        sceneRef.tweens.add({ targets: sprite, y: y, alpha: 1, duration: 250, ease: 'Bounce.easeOut' });
+      }
+    }
+  }
+}
+
+function checkGameState() {
+  const allDone = state.goals.every(g => g.got >= g.need);
+  if (allDone) {
+    state.gameOver = true;
+    // Звёзды: 1★ за выполнение, 2★ если осталось ≥3 ходов, 3★ если ≥6
+    let stars = 1;
+    if (state.moves >= 3) stars = 2;
+    if (state.moves >= 6) stars = 3;
+    state.starsByLevel[state.level] = Math.max(state.starsByLevel[state.level] || 0, stars);
+    state.starsEarned = Object.values(state.starsByLevel).reduce((a, b) => a + b, 0);
+    showWinOverlay(stars);
+    return;
+  }
+  if (state.moves <= 0) {
+    state.gameOver = true;
+    showToast(`💀 Ходы кончились! Нажмите, чтобы начать заново`);
+    sceneRef.input.once('pointerdown', () => { state.level = 1; startLevel(); });
+    return;
+  }
+  if (!hasPossibleMoves()) {
+    showToast('🔄 Нет ходов — перемешиваем...');
+    setTimeout(() => shuffleBoard(), 800);
+  }
+}
+
+function showWinOverlay(stars) {
+  if (winOverlay) winOverlay.destroy();
+  winOverlay = sceneRef.add.container(0, 0).setDepth(4000);
+  const overlay = sceneRef.add.rectangle(0, 0, W, H, 0x000000, 0.7).setOrigin(0);
+  winOverlay.add(overlay);
+
+  const panel = sceneRef.add.rectangle(W/2, H/2, W - 60, 260, 0x2a1a4a).setStrokeStyle(3, 0xffd54f);
+  winOverlay.add(panel);
+
+  winOverlay.add(sceneRef.add.text(W/2, H/2 - 90, `Уровень ${state.level} пройден!`, {
+    fontSize: '18px', color: '#ffd54f', fontStyle: 'bold'
+  }).setOrigin(0.5));
+
+  // Звёзды
+  for (let i = 0; i < 3; i++) {
+    const filled = i < stars;
+    const star = sceneRef.add.text(W/2 - 60 + i * 60, H/2 - 20, filled ? '★' : '☆', {
+      fontSize: '44px', color: filled ? '#ffd54f' : '#5a4a3a'
+    }).setOrigin(0.5);
+    winOverlay.add(star);
+    if (filled) {
+      sceneRef.tweens.add({
+        targets: star, scale: { from: 0, to: 1 }, duration: 300, delay: i * 200, ease: 'Back.easeOut'
+      });
+    }
+  }
+
+  winOverlay.add(sceneRef.add.text(W/2, H/2 + 40, `Очки: ${state.score}`, {
+    fontSize: '14px', color: '#d0e0f0'
+  }).setOrigin(0.5));
+
+  winOverlay.add(sceneRef.add.text(W/2, H/2 + 70, `Осталось ходов: ${state.moves}`, {
+    fontSize: '12px', color: '#a89070'
+  }).setOrigin(0.5));
+
+  const nextBtn = sceneRef.add.rectangle(W/2, H/2 + 110, 180, 44, 0x2e7d32).setStrokeStyle(2, 0x1b5e20);
+  nextBtn.setInteractive({ useHandCursor: true });
+  nextBtn.on('pointerdown', () => { state.level++; startLevel(); });
+  winOverlay.add(nextBtn);
+  winOverlay.add(sceneRef.add.text(W/2, H/2 + 110, 'Следующий уровень →', { fontSize: '13px', color: '#fff' }).setOrigin(0.5));
+}
+
+function hasPossibleMoves() {
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (c < GRID_SIZE - 1 && testSwap(r, c, r, c + 1)) return true;
+      if (r < GRID_SIZE - 1 && testSwap(r, c, r + 1, c)) return true;
+    }
+  }
+  return false;
+}
+
+function testSwap(r1, c1, r2, c2) {
+  const a = state.grid[r1][c1];
+  const b = state.grid[r2][c2];
+  if (!a || !b) return false;
+  state.grid[r1][c1] = b;
+  state.grid[r2][c2] = a;
+  const matches = findMatches();
+  state.grid[r1][c1] = a;
+  state.grid[r2][c2] = b;
+  return matches.length > 0;
+}
+
+function shuffleBoard() {
+  const types = [];
+  for (let r = 0; r < GRID_SIZE; r++)
+    for (let c = 0; c < GRID_SIZE; c++)
+      if (state.grid[r][c]) types.push(state.grid[r][c].type);
+  for (let i = types.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [types[i], types[j]] = [types[j], types[i]];
+  }
+  if (boardGroup) boardGroup.clear(true, true);
+  state.grid = [];
+  let idx = 0;
+  for (let r = 0; r < GRID_SIZE; r++) {
+    state.grid[r] = [];
+    for (let c = 0; c < GRID_SIZE; c++) createChip(r, c, types[idx++]);
+  }
+  const matches = findMatches();
+  if (matches.length > 0) processMatches(matches);
+  else state.busy = false;
+}
+
+function updateHUD() {
+  if (!hudScore) return;
+  hudScore.setText(`⭐ ${state.score}`);
+  hudMoves.setText(`🎯 ${state.moves}`);
+  hudLevel.setText(`Уровень ${state.level}`);
+  hudStars.setText(`★ ${state.starsEarned}`);
+}
+
+function showToast(text) {
+  if (!sceneRef) return;
+  if (toastText) { toastText.destroy(); toastText = null; }
+  toastText = sceneRef.add.text(W/2, H/2, text, {
+    fontSize: '14px', color: '#ffd54f', backgroundColor: '#1a1210ee',
+    padding: { x: 12, y: 6 }, align: 'center', wordWrap: { width: W - 40 }
+  }).setOrigin(0.5).setDepth(3000);
+  sceneRef.tweens.add({ targets: toastText, alpha: 0, y: H/2 - 50, duration: 1800, onComplete: () => { if (toastText) { toastText.destroy(); toastText = null; } } });
+}
+
+function update(time, delta) {
+  if (state.selected && selectionGfx) {
+    selectionGfx.alpha = 0.6 + Math.sin(time * 0.01) * 0.4;
+  }
+}
+</script>
+</body>
+</html>
