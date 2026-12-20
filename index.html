@@ -378,7 +378,6 @@ function checkGameState() {
   const allDone = state.goals.every(g => g.got >= g.need);
   if (allDone) {
     state.gameOver = true;
-    // Звёзды: 1★ за выполнение, 2★ если осталось ≥3 ходов, 3★ если ≥6
     let stars = 1;
     if (state.moves >= 3) stars = 2;
     if (state.moves >= 6) stars = 3;
@@ -389,8 +388,7 @@ function checkGameState() {
   }
   if (state.moves <= 0) {
     state.gameOver = true;
-    showToast(`💀 Ходы кончились! Нажмите, чтобы начать заново`);
-    sceneRef.input.once('pointerdown', () => { state.level = 1; startLevel(); });
+    showLoseOverlay();
     return;
   }
   if (!hasPossibleMoves()) {
